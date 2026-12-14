@@ -127,6 +127,19 @@ def test_an_arm_started_stretched_out_is_refused(main: ModuleType, checker) -> N
         checker.check_from((0.0, 0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0, 0.0))
 
 
+def test_a_start_whose_way_back_from_a_middle_view_crosses_the_blocks_is_refused(main: ModuleType, checker) -> None:
+    """A question can end at any view (the camera sent no picture there), so the way back to rest from each is
+    checked at start, not just the way back from the last view."""
+    from monorobot.sdk.motion import clip_to_envelope, envelope_for
+
+    start = (9.0, -32.0, 16.0, -28.0, 0.0)
+    rest = clip_to_envelope(start, envelope_for(main.SO101))
+    checker.check_leg(start, main.VIEWS[0].joints_deg, "to the first view")      # these pass...
+    checker.check_leg(rest, main.VIEWS[-1].joints_deg, "back from the last view")
+    with pytest.raises(main.Refused, match="back to rest from low-centre: .*block area"):
+        checker.check_from(start, rest)                                           # ...but low-centre's doesn't
+
+
 def test_a_pose_reaching_over_the_blocks_is_refused(main: ModuleType, checker) -> None:
     over_blocks = (0.0, -30.0, 70.0, -20.0, 0.0)
     pts = checker.points_mm(over_blocks)

@@ -4,7 +4,7 @@ Type a yes/no question about the blocks on your desk, such as "are two blocks st
 with its wrist camera from six fixed places, a vision model answers, and the arm nods for yes or shakes its
 head for no. It never touches the blocks.
 
-**Preview.** Tonight's tests used a stand-in model server and the simulated SO-101 only. This app has not
+**Preview.** The tests on 2026-12-14 used a stand-in model server and the simulated SO-101 only. This app has not
 yet run on a real robot or a real camera, and its poses come from the arm's model (its URDF), not from
 measurements on a real arm. See "What was tested".
 
@@ -42,11 +42,12 @@ All on a Mac, on 2026-12-14, with no camera, no microphone, no real robot and no
 
 - Every viewpoint, the present pose and every gesture pose pass the SDK's SO-101 planner, with its floor
   raised by 50 mm for the camera housing, and this app's block-area check. So do the ways between them,
-  sampled every degree, and the way out from the folded rest pose.
+  sampled every degree, the way out from the folded rest pose, and the way back to rest from every view.
 - Whole questions on a recording stand-in arm with drawn pictures, against the SDK's stand-in OpenRouter
   server: one model call with six pictures, the nod for YES and the shake for NO, the saved files, the
   fallback to Opus, reading the answer (the JSON fields, and the `ANSWER: YES` line as a fallback), the
-  budget refusing a call, Stop during the model call, a typed `stop`, and a camera that is not on the wrist.
+  budget refusing a call, Stop during the model call, a typed `stop`, a camera that is not on the wrist, and
+  a camera that stops sending pictures partway through the tour.
 - Every target the app sends stays inside the arm's limits, at most 34 degrees a second, one small step a
   tick.
 - A rehearsal on the SDK's simulated SO-101 follower, under the SDK's own `run()`.
@@ -112,8 +113,8 @@ run log says so).
 
 ## What it costs
 
-Our estimate from OpenRouter's list prices, not measured: one question sends six pictures and about 500
-words of text, and costs about one or two cents with Sonnet. The most one question can cost is about
+Our estimate from OpenRouter's list prices, not measured: one question sends six pictures and about 250
+words of text, and costs under a cent to about two cents with Sonnet. The most one question can cost is about
 $0.09: Sonnet and then Opus both billed at their worst (the app counts Opus at $4 and $20 per million
 tokens in and out). Each question stops at $0.25 and each run at $2.00, and the key's own credit limit
 caps everything across runs.
@@ -124,15 +125,19 @@ caps everything across runs.
   arm, the elbow, the wrist, the base of the gripper and its tip, stay at least 65 mm above the table:
   the planner's 15 mm plus 50 mm for the wrist camera's housing, which it does not check) and by this
   app's own check that none of those points enters the space over the blocks' area (the area plus 2 cm
-  all round, up to 13 cm high). The ways between poses are checked every degree, and so is the way out
-  from where the arm starts; if any is refused, the arm doesn't move and the run log says why.
+  all round, up to 13 cm high). The ways between poses are checked every degree, and so are the way out
+  from where the arm starts and the way back to rest from every view; if any is refused, the arm doesn't
+  move and the run log says why. The way back to rest is checked again just before it is sent; if it is
+  refused then, the arm stays where it is.
 - These checks cover only those four points, not the arm's whole body or the camera, and they don't
   detect the blocks or anything else on the desk: they rely on the blocks being inside their area and on
   the arm's calibration. Keep hands and other things out of the arm's way.
 - Every move streams one small step per tick at 34 degrees a second, the gestures included. A gesture
   takes about 6 seconds (the nod) or 7 (the shake).
-- Stop in Robot App Store, or Ctrl+C in a terminal, stops the arm at the next tick, even while the model
-  is thinking (the call is dropped). The run log says what happened.
+- Stop in Robot App Store holds the arm where it is at the next tick, even while the model is thinking
+  (the call is dropped). In a terminal, the first Ctrl+C ends the app and the arm folds back to rest by
+  its own driver's path, which this app's block-area check does not cover; a second Ctrl+C stops it where
+  it is. The run log says what happened.
 - The six pictures go to OpenRouter and the model's provider. Don't put anything in view you don't want
   sent.
 
@@ -163,7 +168,7 @@ Ctrl+C a second time to stop the arm where it is.
 Adapted from the Inspect Blocks example in Hebbian Robotics' RUA (https://github.com/Hebbian-Robotics/rua, commit bda5b94, files examples/applications/inspect-blocks/inspect_blocks.py and schemas/robot-context.json), MIT, Copyright (c) 2026 Hebbian Robotics. We adapted the prompt wording, the nod/shake gesture and its 0.3/0.35 rad amplitudes, and the safety lines. What differs: fixed viewpoints, no model-driven motion, a different model, and none of RUA's server, compiler or driver code. Not affiliated with or endorsed by Hebbian Robotics.
 
 We did not reproduce the example's adaptive inspection, where the model moves the arm to look closer. The
-MIT License text is in `licenses/hebbian-rua-MIT.txt` and in `NOTICE`.
+MIT License text is in `licenses/hebbian-rua-MIT.txt` and, in the built package, in `NOTICE`.
 
 ## License
 

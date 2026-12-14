@@ -389,10 +389,11 @@ class Checker:
                 here = pose
 
     def check_from(self, start: Sequence[float], rest: Sequence[float]) -> None:
-        """The legs that depend on where the arm is: from it to the first view, and back to rest from the last
-        view and from the present pose."""
+        """The legs that depend on where the arm is: from it to the first view, and back to rest from every view
+        (a question can end at any of them, when the camera sends no picture) and from the present pose."""
         self.check_leg(start, VIEWS[0].joints_deg, "from where the arm is to the first view")
-        self.check_leg(rest, VIEWS[-1].joints_deg, "back to rest from the last view")
+        for view in VIEWS:
+            self.check_leg(rest, view.joints_deg, f"back to rest from {view.name}")
         self.check_leg(rest, PRESENT_DEG, "back to rest after the gesture")
 
 
@@ -425,6 +426,7 @@ class FrameKeeper:
             self.failed = first_line(exc)
             return
         self.frame, self.seq, self.seen_at = np.asarray(frame), seq, self.clock()
+        self.failed = None
 
     def newest(self, not_before: float) -> np.ndarray | None:
         """The newest picture if first seen at ``not_before`` or later and at most a second old, else None."""
@@ -775,7 +777,10 @@ class AskTheArm(App):
 
     # ---- a question
 
-    def _back_to_rest(self, say: str | None = None) -> Move:
+    def _back_to_rest(self, say: str | None = None, *, start: Sequence[float] | None = None) -> Move:
+        """The way back to rest from ``start`` (where the arm is, by default), checked first: a refused way raises
+        ``Refused``, so the question ends and the arm stays where it is."""
+        self.checker.check_leg(self.rest_deg, self._at if start is None else start, "back to rest")
         return Move(tuple(segments_to([self.rest_deg], "back to rest", say)))
 
     def _tour(self) -> Generator[Any, Any, list[tuple[str, Any]]]:
@@ -809,14 +814,17 @@ class AskTheArm(App):
         thumbs: list[np.ndarray] = []
         for index, (view, frame) in enumerate((yield from self._tour()), start=1):
             if frame is None:
-                log.warning("The wrist camera sent no new picture at %s, so there is nothing to ask about.", view)
-                run.save_answer({"answer": None, "outcome": "no picture", "view": view})
+                why = self.frames.failed if self.frames is not None else None
+                log.warning("The wrist camera sent no new picture at %s%s, so there is nothing to ask about.", view,
+                            f" (the camera said: {why})" if why else "")
+                run.save_answer({"answer": None, "outcome": "no picture", "view": view, "camera_error": why})
                 yield self._back_to_rest()
                 return "no picture"
             data, ext = encode_picture(frame)
             run.save_picture(index, view, data, ext)
             pictures.append(data)
             thumbs.append(thumbnail(frame))
+            yield Pause(0.0)                                  # one picture a tick, so no tick runs long
         share = most_changed_share(thumbs)
         if share < CAMERA_MOVED_SHARE:
             log.warning("The camera's pictures barely changed while the arm moved (at most %.0f%% of each), so it "
@@ -858,7 +866,7 @@ class AskTheArm(App):
         word = "nods: YES" if reading.answer == "YES" else "shakes its head: NO"
         segments = [*segments_to([PRESENT_DEG], "present", f"The arm {word}."),
                     *segments_to(gesture_poses(reading.answer), "nod" if reading.answer == "YES" else "shake"),
-                    *self._back_to_rest().segments]
+                    *self._back_to_rest(start=PRESENT_DEG).segments]
         yield Move(tuple(segments))
         return reading.answer.lower()
 
@@ -869,7 +877,7 @@ class AskTheArm(App):
                     *segments_to(gesture_poses("YES"), "nod"),
                     *segments_to([PRESENT_DEG], "present", "Rehearsal: this is the shake, for NO."),
                     *segments_to(gesture_poses("NO"), "shake"),
-                    *self._back_to_rest().segments]
+                    *self._back_to_rest(start=PRESENT_DEG).segments]
         yield Move(tuple(segments))
         return "rehearsed"
 
@@ -894,7 +902,6 @@ class AskTheArm(App):
         self._end_job("stopped")
 
         def back() -> Generator[Any, Any, str]:
-            self.checker.check_leg(self.rest_deg, self._at, "back to rest")
             yield self._back_to_rest()
             return "back to rest"
 

@@ -271,6 +271,71 @@ def test_a_camera_that_sends_nothing(main: ModuleType, standin: StandIn) -> None
     assert r.arm.joints_deg == pytest.approx(r.app.rest_deg)
 
 
+class _StallsAt:
+    """The wrist camera that sends nothing once the arm is at ``pose`` (and says why)."""
+
+    def __init__(self, arm: Any, pose: tuple[float, ...]) -> None:
+        from conftest import FakeCamera, wrist_scene
+
+        self.arm, self.pose = arm, pose
+        self.inner = FakeCamera(wrist_scene(arm))
+
+    def is_connected(self) -> bool:
+        return True
+
+    def latest_frame(self) -> tuple[np.ndarray | None, int]:
+        if np.allclose(self.arm.joints_deg, self.pose, atol=0.5):
+            raise OSError("camera unplugged")
+        return self.inner.latest_frame()
+
+
+def test_a_camera_that_stalls_at_a_middle_view_goes_back_to_rest(main: ModuleType, standin: StandIn,
+                                                                  caplog: pytest.LogCaptureFixture,
+                                                                  data_dir: Path) -> None:
+    r = Rig(main, standin=standin)
+    low_centre = next(v for v in main.VIEWS if v.name == "low-centre")
+    r.arm.devices["wrist"] = _StallsAt(r.arm, low_centre.joints_deg)
+    try:
+        assert r.ask("are two blocks stacked?") == "no picture"
+    finally:
+        r.close()
+    assert standin.calls_to(CHAT) == []
+    labels = r.arm.labels()
+    assert "low-centre" in labels and "low-left" not in labels and labels[-1] == "back to rest"
+    assert r.arm.joints_deg == pytest.approx(r.app.rest_deg)
+    assert "camera unplugged" in caplog.text
+    record = json.loads(next((data_dir / "runs").iterdir()).joinpath("answer.json").read_text())
+    assert record["view"] == "low-centre" and record["camera_error"] == "camera unplugged"
+    assert_motion_ok(r.arm, 30.0)
+
+
+def test_a_way_back_to_rest_that_crosses_the_blocks_is_never_sent(main: ModuleType, standin: StandIn,
+                                                                  caplog: pytest.LogCaptureFixture) -> None:
+    """Belt and braces: had the start check let such a rest through, the way back from a middle view is checked
+    again before it is sent, and refused, so the arm stays at the view."""
+    from monorobot.sdk.motion import clip_to_envelope, envelope_for
+
+    r = Rig(main, standin=standin)
+    low_centre = next(v for v in main.VIEWS if v.name == "low-centre")
+    r.arm.devices["wrist"] = _StallsAt(r.arm, low_centre.joints_deg)
+    try:
+        r.setup()
+        r.app.rest_deg = clip_to_envelope((9.0, -32.0, 16.0, -28.0, 0.0), envelope_for(main.SO101))
+        assert r.ask("are two blocks stacked?") == "refused"
+    finally:
+        r.close()
+    assert "back to rest" not in r.arm.labels()
+    assert r.arm.joints_deg == pytest.approx(low_centre.joints_deg)
+    assert "block area" in caplog.text
+
+
+def test_a_start_whose_way_back_crosses_the_blocks_moves_nothing(main: ModuleType, standin: StandIn) -> None:
+    r = Rig(main, standin=standin, start=(9.0, -32.0, 16.0, -28.0, 0.0))
+    with pytest.raises(RuntimeError, match="low-centre.*Fold the arm"):
+        r.setup()
+    assert r.arm.targets == []
+
+
 def test_a_question_while_busy_waits_and_only_the_newest(main: ModuleType, rig: Rig, standin: StandIn) -> None:
     rig.inbox.say("first?")
     rig.run(lambda r: r.app.job is not None)
